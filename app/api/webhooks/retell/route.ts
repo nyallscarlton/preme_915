@@ -643,7 +643,7 @@ export async function POST(request: NextRequest) {
             // contact so organic portal leads (no GHL record yet) get one.
             if (!isTraining) {
               try {
-                const { findContactByPhone, upsertContact, addContactNote } = await import("@/lib/ghl-client")
+                const { findContactByPhone, upsertContact, addContactNote, syncCallToGhl } = await import("@/lib/ghl-client")
                 let ghlContactId: string | null = null
                 const found = await findContactByPhone(leadPhone)
                 if (found) {
@@ -664,8 +664,18 @@ export async function POST(request: NextRequest) {
                   const note =
                     `📞 ${dir} call (${durS}s) — Riley/Preme line\n` +
                     `Summary: ${call.call_analysis?.call_summary || "(no summary)"}\n` +
+                    (call.recording_url ? `Recording: ${call.recording_url}\n` : "") +
                     `Call ID: ${call.call_id}`
                   await addContactNote(ghlContactId, note)
+                  // File the call into the native conversation thread with the
+                  // playable recording (TYPE_CUSTOM_CALL via the marketplace app).
+                  const filed = await syncCallToGhl(ghlContactId, leadPhone, {
+                    recordingUrl: call.recording_url,
+                    startTimestamp: call.start_timestamp,
+                  })
+                  if (!filed.ok) {
+                    console.error("[retell-preme] GHL thread call filing failed:", filed.status, filed.error)
+                  }
                 }
               } catch (err) {
                 console.error("[retell-preme] GHL call sync failed:", err)

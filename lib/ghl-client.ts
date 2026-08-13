@@ -267,6 +267,56 @@ export async function syncRetellChatToGhl(
 }
 
 /**
+ * File a call (with playable recording) into the contact's native GHL
+ * conversation thread as a TYPE_CUSTOM_CALL message.
+ *
+ * Needs the marketplace-app Location token + conversationProviderId — the
+ * location PIT is rejected for provider messages (07.TEL hard-won rule).
+ * GHL validates call.to against the CONTACT's phone regardless of real
+ * direction, so legs are normalized (to = lead, from = Preme line); the
+ * companion note keeps the true direction.
+ */
+export async function syncCallToGhl(
+  contactId: string,
+  leadPhone: string,
+  args: { recordingUrl?: string; startTimestamp?: number },
+): Promise<GhlResult> {
+  const providerId = process.env.GHL_CALL_PROVIDER_ID || "6a6be8190b7cb1d15a91ccd7"
+  const premeLine = process.env.PREME_LINE_NUMBER || "+14709425787"
+
+  const convRes = await findOrCreateConversation(contactId)
+  if (!convRes.ok || !convRes.data) return convRes
+
+  const { premeLocationToken } = await import("./ghl-provider-token")
+  const token = await premeLocationToken()
+  if (!token) return { ok: false, status: 0, error: "no app location token" }
+
+  try {
+    const res = await fetch(`${GHL_BASE}/conversations/messages/outbound`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Version: "2021-04-15",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "Call",
+        conversationId: convRes.data.conversationId,
+        conversationProviderId: providerId,
+        ...(args.recordingUrl ? { attachments: [args.recordingUrl] } : {}),
+        date: new Date(args.startTimestamp ?? Date.now()).toISOString(),
+        call: { to: leadPhone, from: premeLine, status: "completed" },
+      }),
+    })
+    const text = await res.text()
+    if (!res.ok) return { ok: false, status: res.status, error: text.slice(0, 300) }
+    return { ok: true, status: res.status }
+  } catch (err) {
+    return { ok: false, status: 0, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+/**
  * POST /contacts/upsert — find-or-create a contact by phone/email.
  * Returns the GHL contact id. Used by team sends so every Riley SMS
  * conversation has a contact + thread in GHL from message one.
