@@ -239,13 +239,22 @@ export async function syncRetellChatToGhl(
   if (!convRes.ok || !convRes.data) return
   const conversationId = convRes.data.conversationId
 
-  // Fetch existing GHL messages to deduplicate
-  const existingRes = await ghlFetch<{ messages?: { messages?: Array<{ body?: string }> } }>(
+  // Fetch existing GHL messages to deduplicate. Keyed by direction+body and
+  // limited to the last 7 days — a bare-body key collided with months-old test
+  // messages (a lead's "Test " reply was swallowed by a May message with the
+  // same text, 2026-08-15).
+  const existingRes = await ghlFetch<{ messages?: { messages?: Array<{ body?: string; direction?: string; dateAdded?: string }> } }>(
     "GET",
     `/conversations/${conversationId}/messages?limit=100`,
   )
+  const dedupCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
   const existingBodies = new Set(
-    (existingRes.data?.messages?.messages || []).map((m) => (m.body || "").trim()),
+    (existingRes.data?.messages?.messages || [])
+      .filter((m) => {
+        const t = m.dateAdded ? Date.parse(m.dateAdded) : NaN
+        return isNaN(t) || t >= dedupCutoff
+      })
+      .map((m) => `${m.direction || ""}|${(m.body || "").trim()}`),
   )
 
   const smsProviderId = process.env.GHL_SMS_PROVIDER_ID || "6a7400d8048609cbe01fbad7"
@@ -258,9 +267,10 @@ export async function syncRetellChatToGhl(
 
   for (const msg of retellMessages) {
     const text = (msg.content || "").trim()
-    if (!text || existingBodies.has(text)) continue
-    existingBodies.add(text) // prevent duplicates within this batch
     const inbound = msg.role === "user"
+    const key = `${inbound ? "inbound" : "outbound"}|${text}`
+    if (!text || existingBodies.has(key)) continue
+    existingBodies.add(key) // prevent duplicates within this batch
 
     if (inbound && appToken) {
       // Provider path, inbound only: /messages/inbound accepts type "Custom" +
