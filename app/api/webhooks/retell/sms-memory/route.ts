@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createClient } from "@supabase/supabase-js"
+import { waitUntil } from "@vercel/functions"
 import { cancelRemainingCadence } from "@/lib/preme-cadence"
 import { syncRetellChatToGhl } from "@/lib/ghl-client"
 
 export const dynamic = "force-dynamic"
+export const maxDuration = 60
 
 function premeClient() {
   return createClient(
@@ -73,9 +75,27 @@ async function fetchActiveChatMsgs(leadPhone: string): Promise<{ chatId: string;
       (c.to_number === leadPhone || c.from_number === leadPhone)
     )
     if (!match) return null
-    const msgs = (match.message_with_tool_calls || [])
+    // v3 list-chats stopped including message contents (observed empty
+    // message_with_tool_calls on chats that have messages) — fetch the full
+    // chat by id, falling back to whatever the list returned.
+    let msgSource = match.message_with_tool_calls || []
+    let metadata = match.metadata || {}
+    try {
+      const full = await fetch(`https://api.retellai.com/get-chat/${match.chat_id}`, {
+        headers: { Authorization: `Bearer ${process.env.RETELL_API_KEY}` },
+      })
+      if (full.ok) {
+        const fullBody = await full.json() as {
+          message_with_tool_calls?: Array<{ role: string; content: string }>;
+          metadata?: Record<string, string>
+        }
+        if (fullBody.message_with_tool_calls?.length) msgSource = fullBody.message_with_tool_calls
+        if (fullBody.metadata) metadata = fullBody.metadata
+      }
+    } catch { /* fall back to list payload */ }
+    const msgs = msgSource
       .filter(m => m.role === "agent" || m.role === "user") as RetellMsg[]
-    return { chatId: match.chat_id, msgs, metadata: match.metadata || {} }
+    return { chatId: match.chat_id, msgs, metadata }
   } catch { return null }
 }
 
@@ -153,6 +173,23 @@ export async function POST(request: NextRequest) {
         }
       }
     }
+
+    // Delayed re-sync: the GHL mirror above only carries the transcript up to
+    // this inbound — Riley's reply to it doesn't exist yet. Without this, her
+    // reply only reaches the thread when the lead texts again (one-turn lag).
+    // waitUntil keeps the lambda alive past the response; ~30s comfortably
+    // covers her reply latency.
+    waitUntil((async () => {
+      await new Promise(r => setTimeout(r, 30_000))
+      const later = await fetchActiveChatMsgs(leadPhone)
+      if (!later || later.msgs.length === 0) return
+      const cid = await resolveGhlContactId(leadPhone, later.metadata.contact_id)
+      if (cid) {
+        await syncRetellChatToGhl(cid, later.msgs).catch(err =>
+          console.error(`[sms-memory] delayed GHL sync failed (contact=${cid}):`, err)
+        )
+      }
+    })())
 
     // Return dynamic variables for the agent.
     // lead_phone is REQUIRED: Riley's update_lead_info / update_lead_status tools
