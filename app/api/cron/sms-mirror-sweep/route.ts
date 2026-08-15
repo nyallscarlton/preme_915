@@ -34,7 +34,7 @@ async function resolveGhlContactId(phone: string): Promise<string | null> {
     const digits = phone.replace(/\D/g, "")
     const res = await fetch(
       `https://services.leadconnectorhq.com/contacts/?locationId=${process.env.GHL_LOCATION_ID}&query=${encodeURIComponent(digits)}&limit=3`,
-      { headers: { Authorization: `Bearer ${process.env.GHL_API_KEY}`, Version: "2021-07-28" } },
+      { cache: "no-store", headers: { Authorization: `Bearer ${process.env.GHL_API_KEY}`, Version: "2021-07-28" } },
     )
     const data = await res.json() as { contacts?: Array<{ id: string; phone?: string }> }
     const match = (data.contacts || []).find(c =>
@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
 
   const listRes = await fetch("https://api.retellai.com/v3/list-chats", {
     method: "POST",
-    headers: { Authorization: `Bearer ${process.env.RETELL_API_KEY}`, "Content-Type": "application/json" },
+    cache: "no-store", headers: { Authorization: `Bearer ${process.env.RETELL_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({ limit: 25, sort_order: "descending" }),
   })
   if (!listRes.ok) {
@@ -78,7 +78,7 @@ export async function GET(req: NextRequest) {
 
     try {
       const full = await fetch(`https://api.retellai.com/get-chat/${c.chat_id}`, {
-        headers: { Authorization: `Bearer ${process.env.RETELL_API_KEY}` },
+        cache: "no-store", headers: { Authorization: `Bearer ${process.env.RETELL_API_KEY}` },
       })
       if (!full.ok) { results.push({ chat: c.chat_id, lead: leadPhone, synced: false, reason: `get-chat ${full.status}` }); continue }
       const msgs = (((await full.json()) as { message_with_tool_calls?: Array<{ role: string; content: string }> })

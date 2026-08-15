@@ -44,6 +44,7 @@ async function ghlFetch<T = unknown>(
   try {
     const res = await fetch(`${GHL_BASE}${path}`, {
       method,
+      cache: "no-store",
       headers: {
         Authorization: `Bearer ${creds.apiKey}`,
         Version: GHL_VERSION,

@@ -637,11 +637,16 @@ export async function POST(request: NextRequest) {
                 },
               })
             }
+          }
 
+          {
             // --- GHL sync: every Preme call (in + out) must show on the GHL
             // contact too, not just the portal thread. Fire-safe; upserts the
             // contact so organic portal leads (no GHL record yet) get one.
-            if (!isTraining) {
+            // Runs for TRAINING numbers too (2026-08-15, Nyalls's test calls
+            // were invisible in GHL) — the thread is the monitoring window;
+            // lead creation, memory writes, and alerts stay suppressed above.
+            if (leadPhone) {
               try {
                 const { findContactByPhone, upsertContact, addContactNote, syncCallToGhl } = await import("@/lib/ghl-client")
                 let ghlContactId: string | null = null
