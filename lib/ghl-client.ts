@@ -333,12 +333,17 @@ export async function syncRetellChatToGhl(
         message: text,
       }).catch(() => {})
     } else {
+      // Provider-routed post: renders TYPE_CUSTOM_SMS and hands off to the
+      // app's delivery URL, which is a NO-OP for the Preme location (Retell
+      // already put this text on the wire). The previous plain post here made
+      // GHL transmit a SECOND copy from the location's default number —
+      // double-texting every lead (found live 2026-08-15).
       await ghlFetch("POST", "/conversations/messages", {
         type: "SMS",
         contactId,
         conversationId,
-        direction: "outbound",
         message: text,
+        conversationProviderId: smsProviderId,
       }).catch(() => {})
     }
   }
