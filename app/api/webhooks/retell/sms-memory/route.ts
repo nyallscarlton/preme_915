@@ -145,41 +145,44 @@ export async function POST(request: NextRequest) {
       conversationHistory = chatData.msgs
         .map(m => `${m.role === "user" ? "Lead" : "Riley"}: ${m.content}`)
         .join("\n")
-
-      // Sync full chat to GHL synchronously
-      const contactId = await resolveGhlContactId(leadPhone, chatData.metadata.contact_id)
-      if (contactId) {
-        await syncRetellChatToGhl(contactId, chatData.msgs, leadPhone).catch(err =>
-          console.error(`[sms-memory] GHL sync failed (contact=${contactId}):`, err)
-        )
-      } else {
-        console.warn(`[sms-memory] no GHL contact for ${leadPhone}`)
-      }
-
-      // Cancel cadence + Slack alert (non-critical)
-      if (leadPhone) {
-        const supabase = premeClient()
-        const digits = leadPhone.replace(/\D/g, "")
-        const variants = [leadPhone, digits.length === 10 ? `+1${digits}` : `+${digits}`]
-        const { data: lead } = await supabase.from("leads").select("id, first_name, last_name")
-          .or(variants.map(p => `phone.eq.${p}`).join(",")).limit(1).maybeSingle()
-        if (lead?.id) {
-          const { cancelled } = await cancelRemainingCadence(lead.id, "inbound_sms_reply")
-          if (cancelled > 0) console.log(`[sms-memory] cancelled ${cancelled} cadence steps for ${lead.first_name}`)
-        }
-        const lastUserMsg = [...chatData.msgs].reverse().find(m => m.role === "user")
-        if (lastUserMsg) {
-          slackAlert(`*Inbound SMS*\nFrom: ${lead ? `${lead.first_name} ${lead.last_name}` : leadPhone}\nMessage: "${lastUserMsg.content.slice(0, 200)}"`)
-        }
-      }
     }
 
-    // Delayed re-sync: the GHL mirror above only carries the transcript up to
-    // this inbound — Riley's reply to it doesn't exist yet. Without this, her
-    // reply only reaches the thread when the lead texts again (one-turn lag).
-    // waitUntil keeps the lambda alive past the response; ~30s comfortably
-    // covers her reply latency.
+    // ALL side effects live in waitUntil — Retell aborts slow webhooks, and an
+    // aborted request froze the lambda mid-sync (organic inbounds mirrored
+    // nothing while patient manual replays worked, 2026-08-15). Respond with
+    // dynamic variables in <1s; the mirror runs after.
+    // Pass 1 (immediate): mirror the transcript as of this inbound + cadence
+    // cancel + Slack. Pass 2 (+30s): re-fetch so Riley's reply to THIS text
+    // lands without waiting for the next inbound.
     waitUntil((async () => {
+      if (chatData && chatData.msgs.length > 0) {
+        const contactId = await resolveGhlContactId(leadPhone, chatData.metadata.contact_id)
+        if (contactId) {
+          await syncRetellChatToGhl(contactId, chatData.msgs, leadPhone).catch(err =>
+            console.error(`[sms-memory] GHL sync failed (contact=${contactId}):`, err)
+          )
+        } else {
+          console.warn(`[sms-memory] no GHL contact for ${leadPhone}`)
+        }
+
+        // Cancel cadence + Slack alert (non-critical)
+        if (leadPhone) {
+          const supabase = premeClient()
+          const digits = leadPhone.replace(/\D/g, "")
+          const variants = [leadPhone, digits.length === 10 ? `+1${digits}` : `+${digits}`]
+          const { data: lead } = await supabase.from("leads").select("id, first_name, last_name")
+            .or(variants.map(p => `phone.eq.${p}`).join(",")).limit(1).maybeSingle()
+          if (lead?.id) {
+            const { cancelled } = await cancelRemainingCadence(lead.id, "inbound_sms_reply")
+            if (cancelled > 0) console.log(`[sms-memory] cancelled ${cancelled} cadence steps for ${lead.first_name}`)
+          }
+          const lastUserMsg = [...chatData.msgs].reverse().find(m => m.role === "user")
+          if (lastUserMsg) {
+            slackAlert(`*Inbound SMS*\nFrom: ${lead ? `${lead.first_name} ${lead.last_name}` : leadPhone}\nMessage: "${lastUserMsg.content.slice(0, 200)}"`)
+          }
+        }
+      }
+
       await new Promise(r => setTimeout(r, 30_000))
       const later = await fetchActiveChatMsgs(leadPhone)
       if (!later || later.msgs.length === 0) return
