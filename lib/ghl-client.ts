@@ -231,6 +231,7 @@ export async function syncRetellChatToGhl(
   contactId: string,
   retellMessages: Array<{ role: "agent" | "user"; content: string }>,
   leadPhone?: string,
+  chatId?: string,
 ): Promise<void> {
   const creds = getCreds()
   if ("error" in creds) return
@@ -238,6 +239,26 @@ export async function syncRetellChatToGhl(
   const convRes = await findOrCreateConversation(contactId)
   if (!convRes.ok || !convRes.data) return
   const conversationId = convRes.data.conversationId
+
+  // High-water mark: with a chatId, preme.chat_mirror_state records how many
+  // transcript messages are already mirrored — position is authoritative, so
+  // repeated identical texts ("ok", "Test") can never be swallowed the way
+  // body-matching dedup swallowed them (2026-08-15).
+  let startIdx = 0
+  let markState: ReturnType<typeof import("@supabase/supabase-js").createClient> | null = null
+  if (chatId) {
+    try {
+      const { createClient } = await import("@supabase/supabase-js")
+      const sb = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        { db: { schema: "preme" } },
+      )
+      markState = sb as never
+      const { data } = await sb.from("chat_mirror_state").select("mirrored_count").eq("chat_id", chatId).maybeSingle()
+      startIdx = Math.min(data?.mirrored_count ?? 0, retellMessages.length)
+    } catch { /* fall back to body dedup below */ chatId = undefined }
+  }
 
   // Fetch existing GHL messages to deduplicate. Keyed by direction+body and
   // limited to the last 7 days — a bare-body key collided with months-old test
@@ -265,11 +286,13 @@ export async function syncRetellChatToGhl(
     appToken = await premeLocationToken()
   } catch { /* fall back to PIT path */ }
 
-  for (const msg of retellMessages) {
+  for (const msg of retellMessages.slice(startIdx)) {
     const text = (msg.content || "").trim()
     const inbound = msg.role === "user"
     const key = `${inbound ? "inbound" : "outbound"}|${text}`
-    if (!text || existingBodies.has(key)) continue
+    // With a high-water mark the position already guarantees novelty; body
+    // dedup only guards the no-chatId path.
+    if (!text || (!chatId && existingBodies.has(key))) continue
     existingBodies.add(key) // prevent duplicates within this batch
 
     if (inbound && appToken) {
@@ -318,6 +341,14 @@ export async function syncRetellChatToGhl(
         message: text,
       }).catch(() => {})
     }
+  }
+
+  if (chatId && markState) {
+    try {
+      await (markState as never as { from: (t: string) => { upsert: (v: unknown, o?: unknown) => PromiseLike<unknown> } })
+        .from("chat_mirror_state")
+        .upsert({ chat_id: chatId, mirrored_count: retellMessages.length, updated_at: new Date().toISOString() }, { onConflict: "chat_id" })
+    } catch { /* next run re-derives from body dedup */ }
   }
 }
 

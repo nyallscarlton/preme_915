@@ -89,7 +89,7 @@ export async function GET(req: NextRequest) {
       const contactId = await resolveGhlContactId(leadPhone)
       if (!contactId) { results.push({ chat: c.chat_id, lead: leadPhone, synced: false, reason: "no contact" }); continue }
 
-      await syncRetellChatToGhl(contactId, msgs, leadPhone)
+      await syncRetellChatToGhl(contactId, msgs, leadPhone, c.chat_id)
       results.push({ chat: c.chat_id, lead: leadPhone, synced: true })
     } catch (err) {
       results.push({ chat: c.chat_id, lead: leadPhone, synced: false, reason: err instanceof Error ? err.message : "error" })

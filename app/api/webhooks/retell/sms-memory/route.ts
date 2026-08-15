@@ -158,7 +158,7 @@ export async function POST(request: NextRequest) {
       if (chatData && chatData.msgs.length > 0) {
         const contactId = await resolveGhlContactId(leadPhone, chatData.metadata.contact_id)
         if (contactId) {
-          await syncRetellChatToGhl(contactId, chatData.msgs, leadPhone).catch(err =>
+          await syncRetellChatToGhl(contactId, chatData.msgs, leadPhone, chatData.chatId).catch(err =>
             console.error(`[sms-memory] GHL sync failed (contact=${contactId}):`, err)
           )
         } else {
@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
       if (!later || later.msgs.length === 0) return
       const cid = await resolveGhlContactId(leadPhone, later.metadata.contact_id)
       if (cid) {
-        await syncRetellChatToGhl(cid, later.msgs, leadPhone).catch(err =>
+        await syncRetellChatToGhl(cid, later.msgs, leadPhone, later.chatId).catch(err =>
           console.error(`[sms-memory] delayed GHL sync failed (contact=${cid}):`, err)
         )
       }
@@ -227,7 +227,7 @@ export async function POST(request: NextRequest) {
     if (msgs.length > 0) {
       const contactId = await resolveGhlContactId(actualLeadPhone, metadata.contact_id)
       if (contactId) {
-        await syncRetellChatToGhl(contactId, msgs, actualLeadPhone).catch(err =>
+        await syncRetellChatToGhl(contactId, msgs, actualLeadPhone, chatId).catch(err =>
           console.error(`[sms-memory] GHL sync on ${event} failed:`, err)
         )
       }
