@@ -261,11 +261,15 @@ export async function syncRetellChatToGhl(
     existingBodies.add(text) // prevent duplicates within this batch
     const inbound = msg.role === "user"
 
-    if (appToken) {
-      // Provider path — the two endpoints disagree on the enum: /messages/inbound
-      // wants "Custom", /messages/outbound wants "SMS" (probed on Clover 2026-08-06).
+    if (inbound && appToken) {
+      // Provider path, inbound only: /messages/inbound accepts type "Custom" +
+      // providerId and renders as a provider message. The outbound twin
+      // (/messages/outbound) accepts type "Call" ONLY (07.TEL enum rule,
+      // re-probed 2026-08-15: type SMS → 422), and the transmitting send path
+      // (POST /conversations/messages + providerId) would re-send a text Retell
+      // already delivered — so Riley's outbound mirror stays a plain SMS post.
       try {
-        await fetch(`${GHL_BASE}/conversations/messages/${inbound ? "inbound" : "outbound"}`, {
+        const res = await fetch(`${GHL_BASE}/conversations/messages/inbound`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${appToken}`,
@@ -273,16 +277,17 @@ export async function syncRetellChatToGhl(
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            type: inbound ? "Custom" : "SMS",
+            type: "Custom",
             conversationId,
             conversationProviderId: smsProviderId,
             message: text,
             date: new Date().toISOString(),
-            from: inbound ? (leadPhone || "") : premeLine,
-            to: inbound ? premeLine : (leadPhone || ""),
+            from: leadPhone || "",
+            to: premeLine,
           }),
         })
-        continue
+        if (res.ok) continue
+        console.error(`[ghl-client] provider inbound mirror failed ${res.status}: ${(await res.text()).slice(0, 200)}`)
       } catch { /* fall through to PIT path for this message */ }
     }
 
