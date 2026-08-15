@@ -219,10 +219,17 @@ export async function syncSmsToGhl(
 /**
  * Sync a full Retell SMS chat transcript into GHL, skipping messages already present.
  * Call this on every inbound webhook to keep GHL in sync with Riley's side of the conversation.
+ *
+ * Files through the marketplace-app provider (app location token +
+ * conversationProviderId) so Riley's messages render as provider messages —
+ * visually distinct from a human reply sent from the location's own number.
+ * Same pattern as syncCallToGhl / HH's riley/sms route. Falls back to plain
+ * PIT-authed posts if the app token is unavailable.
  */
 export async function syncRetellChatToGhl(
   contactId: string,
   retellMessages: Array<{ role: "agent" | "user"; content: string }>,
+  leadPhone?: string,
 ): Promise<void> {
   const creds = getCreds()
   if ("error" in creds) return
@@ -240,14 +247,46 @@ export async function syncRetellChatToGhl(
     (existingRes.data?.messages?.messages || []).map((m) => (m.body || "").trim()),
   )
 
+  const smsProviderId = process.env.GHL_SMS_PROVIDER_ID || "6a7400d8048609cbe01fbad7"
+  const premeLine = process.env.PREME_LINE_NUMBER || "+14709425787"
+  let appToken: string | null = null
+  try {
+    const { premeLocationToken } = await import("./ghl-provider-token")
+    appToken = await premeLocationToken()
+  } catch { /* fall back to PIT path */ }
+
   for (const msg of retellMessages) {
     const text = (msg.content || "").trim()
     if (!text || existingBodies.has(text)) continue
     existingBodies.add(text) // prevent duplicates within this batch
-    const direction = msg.role === "user" ? "inbound" : "outbound"
-    // GHL shows all API-logged messages on the outbound side regardless of direction.
-    // Prefix with speaker label so the conversation is readable in the thread.
-    if (msg.role === "user") {
+    const inbound = msg.role === "user"
+
+    if (appToken) {
+      // Provider path — the two endpoints disagree on the enum: /messages/inbound
+      // wants "Custom", /messages/outbound wants "SMS" (probed on Clover 2026-08-06).
+      try {
+        await fetch(`${GHL_BASE}/conversations/messages/${inbound ? "inbound" : "outbound"}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${appToken}`,
+            Version: "2021-04-15",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            type: inbound ? "Custom" : "SMS",
+            conversationId,
+            conversationProviderId: smsProviderId,
+            message: text,
+            date: new Date().toISOString(),
+            from: inbound ? (leadPhone || "") : premeLine,
+            to: inbound ? premeLine : (leadPhone || ""),
+          }),
+        })
+        continue
+      } catch { /* fall through to PIT path for this message */ }
+    }
+
+    if (inbound) {
       await ghlFetch("POST", "/conversations/messages/inbound", {
         type: "SMS",
         contactId,
