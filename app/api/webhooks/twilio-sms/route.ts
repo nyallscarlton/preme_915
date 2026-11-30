@@ -5,7 +5,7 @@ import { cancelRemainingCadence } from "@/lib/preme-cadence"
 export const dynamic = "force-dynamic"
 export const runtime = "nodejs"
 
-const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN || "xoxb-10810278616865-10793966886901-IkgPJuagaGNceBA2WFIysKbC"
+const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN
 const PREME_CHANNEL_ID = "C0APBULDQS1"
 
 const OPT_OUT_KEYWORDS = ["stop", "unsubscribe", "quit", "cancel", "opt out", "optout", "remove"]

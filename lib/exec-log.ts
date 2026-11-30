@@ -129,7 +129,7 @@ export class ExecLog {
   }
 }
 
-const SLACK_TOKEN = process.env.SLACK_BOT_TOKEN || "xoxb-10810278616865-10793966886901-IkgPJuagaGNceBA2WFIysKbC"
+const SLACK_TOKEN = process.env.SLACK_BOT_TOKEN
 const SLACK_CHANNEL = process.env.SLACK_ALERT_CHANNEL || "C0AQQUMKVPG" // #activity-log
 
 async function sendSlackAlert(message: string): Promise<void> {
